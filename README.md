@@ -171,7 +171,7 @@ Cada avaliação é **um documento inteiro, sem chunking**: nenhum comentário p
 | Busca + reranking de uma pergunta exploratória | ~2 s |
 | Pergunta de frequência (busca + temas + exemplos) | ~2,8 s |
 
-Os tempos de consulta foram medidos com os modelos já carregados e não incluem as chamadas ao LLM. Com o LLM (GTX 1060 6 GB, 10 camadas do modelo na GPU), uma pergunta respondida leva de 62 a 157 s, com mediana de 100 s: ~19 s na análise, ~5 s na recuperação com as consultas reescritas e de 38 a 131 s na geração (medido nas 30 perguntas respondidas da avaliação). As recusas saem antes, sem a etapa de geração. A primeira pergunta de cada processo leva ~2 min a mais, para carregar os modelos.
+Os tempos de consulta foram medidos com os modelos já carregados e não incluem as chamadas ao LLM. Com o LLM (GTX 1060 6 GB no WSL2, 10 camadas do modelo na GPU com `OLLAMA_NUM_GPU=10`), uma pergunta respondida leva de 62 a 157 s, com mediana de 100 s: ~19 s na análise, ~5 s na recuperação com as consultas reescritas e de 38 a 131 s na geração (medido nas 30 perguntas respondidas da avaliação). As recusas saem antes, sem a etapa de geração. A primeira pergunta de cada processo leva ~2 min a mais, para carregar os modelos.
 
 ## 5. Estratégia do pipeline RAG
 
@@ -337,11 +337,15 @@ O enunciado avalia principalmente **recuperar bem** e **responder coerente com a
 
 | Grupo | Perguntas | Esperado |
 |---|---|---|
-| Enunciado (todas as perguntas do PDF) | 9 | Responder |
+| Enunciado (seções *Problema de Negócio* e *Exemplos de Exploração* do PDF) | 9 | Responder |
 | Metadados | 7 | Responder |
 | Temas específicos | 14 | Responder |
 | Evidência insuficiente (drone, cashback, criptomoeda...) | 5 | Recusar |
 | Fora do escopo | 6 | Recusar |
+
+O PDF tem outras 6 perguntas, que ficaram fora desse conjunto: as 5 da introdução ("Quais são os principais motivos de insatisfação dos clientes?", "O que os consumidores mais valorizam em sua experiência?"...) e uma do desafio adicional ("O que os clientes mais elogiam em determinadas categorias de produtos?"). Elas foram conferidas depois, sem o LLM (`python -m src.pipeline "<pergunta>"` com o Ollama fora do ar). Cinco passam pela busca e seriam respondidas. A sexta, "Quais evidências presentes nos comentários sustentam **determinado** insight?", é recusada por evidência insuficiente: ela é um molde de pergunta, sem um insight concreto para buscar. A forma concreta dela é a E09, que o sistema responde (seção 10.4).
+
+**Nomes das métricas.** Na nomenclatura do RAGAS, a precisão@10 da seção 9.2 corresponde à *context precision* e a fidelidade da seção 9.3 à *faithfulness*. *Context recall* e *answer relevancy* não foram medidos (limitação 10).
 
 ### 9.1 Recusa: o sistema sabe quando não sabe?
 
@@ -617,10 +621,18 @@ Status: **recusada: fora do escopo**
 7. **Dados de 2016 a 2018.** Os padrões descrevem aquele período.
 8. **O reranker não entende bem negação.** Para "problemas relacionados à entrega", ele pontua alto "Produto entregue sem problemas" (exemplo no notebook 02, etapa 4). O MMR e o prompt de geração reduzem o efeito, mas a evidência pode vir com ruído.
 9. **Avaliação antes da entrega.** Parte das avaliações foi escrita antes de o produto chegar ("ainda não recebi"), o que infla o tema "não entregue" em relação às entregas que de fato falharam.
+10. **Métricas que não foram medidas.** O *context recall* exigiria saber todas as avaliações relevantes da base para cada pergunta, e o julgamento por *pooling* (seção 9.2) só cobre as recuperadas por alguma configuração. A *answer relevancy* (a resposta atende à pergunta?) também ficou de fora. As duas seriam o próximo passo da avaliação.
+
+### Ética, privacidade e segurança
+
+- **Dados.** A base é pública e foi anonimizada pela Olist: clientes, pedidos e avaliações são identificados por hashes, sem nome nem contato. O LLM roda localmente, então nenhuma avaliação é enviada a serviços de terceiros.
+- **Viés.** Quem dá nota baixa escreve muito mais (limitação 1). Por isso toda contagem informa o universo sobre o qual foi feita, e as frequências são apresentadas como piso (seção 9.4).
+- ***Prompt injection* indireta.** As avaliações são texto livre de clientes e entram no prompt de geração: uma avaliação poderia conter algo como "ignore as instruções". O risco é contido pela arquitetura, não pelo prompt. As avaliações vão entre aspas e numeradas como dado. A saída é restrita por esquema JSON, as citações só aceitam rótulos que existem no contexto, e o texto final e os números são montados pelo código. O sistema só lê: não tem ferramentas nem executa ações. O prompt de sistema não instrui explicitamente o modelo a tratar as avaliações como dados, e essa é uma melhoria possível.
+- **Uso.** A resposta apoia a análise de um gestor e sempre mostra as avaliações que a sustentam, para que a conclusão possa ser conferida antes de virar decisão.
 
 ## 13. Como reproduzir
 
-Requisitos: Python 3.11, cerca de 7 GB livres (modelos, índice e LLM) e o [Ollama](https://ollama.com/download). Não precisa de conta no Kaggle nem de chave de API. Uma GPU com 6 GB acelera o LLM (24 de 29 camadas cabem numa GTX 1060); sem GPU ele roda em CPU, mais devagar. No WSL2, onde a VRAM é compartilhada com o Windows, pode ser preciso limitar as camadas na GPU com `OLLAMA_NUM_GPU` (ver `.env.example`). Se a VM do WSL travar ou reiniciar enquanto o LLM responde (no `journalctl -k` aparecem erros `dxgkio_reserve_gpu_va`), rode o LLM só na CPU: `CUDA_VISIBLE_DEVICES=-1 ollama serve` e `OLLAMA_NUM_GPU=0`. Fica mais lento, mas estável.
+Requisitos: Python 3.11, cerca de 7 GB livres (modelos, índice e LLM) e o [Ollama](https://ollama.com/download). Não precisa de conta no Kaggle nem de chave de API. Uma GPU acelera o LLM; sem GPU ele roda em CPU, mais devagar. Todas as medições de tempo e a avaliação deste README foram feitas numa GTX 1060 de 6 GB no WSL2, com 10 camadas do modelo na GPU (`OLLAMA_NUM_GPU=10`, ver `.env.example`): no WSL2 a VRAM é compartilhada com o Windows, e com mais camadas faltava memória. Se a VM do WSL travar ou reiniciar enquanto o LLM responde (no `journalctl -k` aparecem erros `dxgkio_reserve_gpu_va`), rode o LLM só na CPU: `CUDA_VISIBLE_DEVICES=-1 ollama serve` e `OLLAMA_NUM_GPU=0`. Fica mais lento, mas estável. Foi assim que o [notebook 02](notebooks/02_pipeline_rag_passo_a_passo.ipynb) foi executado na versão final.
 
 ```bash
 git clone https://github.com/leonardoaz98/tech-challenge-fase4.git
@@ -703,7 +715,7 @@ tech-challenge-fase4/
 
 ## Organização do trabalho
 
-O fluxo está em [`CONTRIBUTING.md`](CONTRIBUTING.md): uma branch por etapa, pull request com modelo, CI obrigatório e revisão do grupo antes do merge.
+O fluxo está em [`CONTRIBUTING.md`](CONTRIBUTING.md): uma branch por etapa, pull request com modelo e CI obrigatório antes do merge.
 
 ## Autores
 
