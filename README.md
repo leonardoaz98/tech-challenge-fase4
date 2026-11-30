@@ -39,29 +39,41 @@ Na Fase 1 a turma trabalhou com os números do NPS de um e-commerce: quais fator
 ## 2. Arquitetura
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TB
-    subgraph OFF["Offline: construção da base (python -m src.run_pipeline)"]
-        K[Kaggle · Olist CSVs] --> P[Seleção, limpeza e junção<br/>1 documento por avaliação + metadados]
-        P --> T[Temas na base inteira<br/>14 temas por regras]
-        P --> E[Embeddings multilingual-e5-base<br/>768 dimensões, CPU]
-        P --> B[Índice BM25]
+    subgraph OFF["Offline: python -m src.run_pipeline"]
+        K["CSVs da Olist (Kaggle)"] --> P["Seleção, limpeza e junção"]
+        P --> T["Temas por regras"]
+        P --> E["Embeddings e5-base"]
+        P --> B["Índice BM25"]
     end
-    subgraph ON["Online: cada pergunta (app Streamlit ou python -m src.pipeline)"]
-        Q[Pergunta do gestor] --> A{Análise da pergunta<br/>LLM local: assunto, tipo, reescritas<br/>regras: filtros de metadados}
-        A -- fora do escopo --> R1[Recusa explicada]
-        A -- consultas + filtros --> H[Busca híbrida<br/>densa + BM25 + fusão RRF]
-        H --> RR[Reranker cross-encoder<br/>+ limiar calibrado + MMR]
-        RR -- menos de 3 evidências --> R2[Recusa: evidência insuficiente]
-        RR --> C[Contexto: avaliações numeradas R1..Rn<br/>+ frequência de temas se a pergunta pede contagem]
-        C --> G[Geração com citações<br/>LLM local, JSON restrito por esquema]
-        G -- menos de 3 avaliações sobre o assunto --> R3[Recusa: evidência não trata do assunto]
-        G --> V[Verificação: citações e números<br/>ranking de temas escrito pelo código]
-        V --> S[Resposta + insights + evidências]
+    subgraph ON["Online: cada pergunta"]
+        Q["Pergunta do gestor"] --> A["Análise da pergunta"]
+        A -->|"fora do escopo"| R1["Recusa: fora do escopo"]
+        A -->|"consultas e filtros"| H["Busca híbrida com RRF"]
+        H --> RR["Reranker, limiar e MMR"]
+        RR -->|"menos de 3 evidências"| R2["Recusa: sem evidência"]
+        RR --> C["Contexto R1 a Rn"]
+        C --> G["Geração com citações"]
+        G -->|"menos de 3 sobre o assunto"| R3["Recusa: fora do assunto"]
+        G --> V["Verificação de citações"]
+        V --> S["Resposta com evidências"]
     end
     E -.-> H
     B -.-> H
     T -.-> C
 ```
+
+O que cada caixa faz, em detalhe:
+
+- **Seleção, limpeza e junção:** um documento por avaliação, com nota, período, categoria e status da entrega (seção 4).
+- **Temas por regras:** 14 temas contados na base inteira, para as perguntas de frequência (seção 5.4).
+- **Embeddings e5-base:** `multilingual-e5-base`, 768 dimensões, gerados em CPU (seção 4.6).
+- **Análise da pergunta:** o LLM local classifica assunto e tipo e escreve as reescritas; os filtros de metadados vêm de regras (seção 5.1).
+- **Busca híbrida com RRF:** busca densa e BM25, fundidas por RRF, só dentro dos documentos que passam nos filtros (seção 5.2).
+- **Reranker, limiar e MMR:** o cross-encoder pontua, o limiar calibrado decide se há evidência e o MMR escolhe 15 avaliações diversas (seção 5.3).
+- **Contexto R1 a Rn:** avaliações numeradas e, nas perguntas de frequência, a tabela de temas (seção 5.5).
+- **Geração com citações e verificação:** JSON restrito por esquema; o código confere as citações e escreve o ranking de temas (seção 5.6).
 
 | Etapa do enunciado | Onde acontece | Arquivo |
 |---|---|---|
@@ -111,13 +123,13 @@ Quem dá nota baixa escreve muito mais. A base de texto pende para a insatisfaç
 
 Atraso e não entrega concentram as notas baixas: por isso o status da entrega virou metadado filtrável.
 
-### 4.2 Funil: de 99.224 avaliações a 36.038 documentos
+### 4.2 Funil: de 99.224 linhas de avaliação a 36.038 documentos
 
 | Etapa | Ficam | Saem | Motivo |
 |---|---|---|---|
-| Avaliações na base | 99.224 | | 98.410 `review_id` distintos |
-| **Seleção:** tem título ou comentário | 42.687 | 56.537 | Só nota, sem texto. Não entram na base de texto; a nota segue nas estatísticas |
-| **Organização:** um documento por `review_id` | 42.370 | 317 | O mesmo `review_id` aparece em até 3 pedidos com o mesmo texto. Contar uma vez evita inflar frequências; `n_pedidos` guarda quantos eram |
+| Linhas na tabela de avaliações | 99.224 | — | Ponto de partida. São 98.410 `review_id` distintos: a mesma avaliação pode estar ligada a mais de um pedido |
+| **Seleção:** tem título ou comentário | 42.687 | 56.537 | Só nota, sem texto (inclui 19 com o campo preenchido só por espaços). Não entram na base de texto; a nota segue nas estatísticas |
+| **Organização:** um documento por `review_id` | 42.370 | 317 | Linhas repetidas: o mesmo `review_id` aparece em até 3 pedidos, sempre com o mesmo texto. Contar uma vez evita inflar frequências; `n_pedidos` guarda quantos eram |
 | **Informatividade:** pelo menos 3 palavras | **36.038** | 6.332 | "muito bom" (446), "bom" (377), "recomendo" (343): não explicam o porquê da nota |
 
 Detalhe com exemplos em [`reports/funil.json`](reports/funil.json).
