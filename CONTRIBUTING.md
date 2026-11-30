@@ -1,6 +1,6 @@
 # Como trabalhar neste repositório
 
-Quem escreve o código abre o pull request; o grupo revisa antes do merge. Nada entra na `main` sem branch, pull request e CI verde.
+Quem escreve o código abre o pull request. Nada entra na `main` sem branch, pull request e CI verde.
 
 ## 1. Uma branch por mudança
 
@@ -35,4 +35,4 @@ Quem escreve o código abre o pull request; o grupo revisa antes do merge. Nada 
 
 - Preencha o modelo que o GitHub abre (`.github/pull_request_template.md`).
 - O GitHub Actions roda testes, base de conhecimento e temas numa máquina limpa. Com o CI vermelho, o PR não entra.
-- Revisão: outra pessoa do grupo lê o diff e a descrição antes do merge. Merge com `--merge`, para o histórico mostrar de qual branch veio cada mudança.
+- A descrição do PR explica a mudança para o grupo acompanhar. Merge com `--merge`, para o histórico mostrar de qual branch veio cada mudança.
